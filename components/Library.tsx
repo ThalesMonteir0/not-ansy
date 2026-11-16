@@ -17,6 +17,7 @@ type Item = {
   status: Status;
   rating: number | null;
   notes: string | null;
+  tags: string[];
   created_at: string;
 };
 
@@ -35,6 +36,7 @@ export default function Library() {
   const [loading, setLoading] = useState(true);
   const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
+  const [tagFilter, setTagFilter] = useState<Set<string>>(new Set());
   const [link, setLink] = useState("");
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +49,7 @@ export default function Library() {
       .select("*")
       .order("created_at", { ascending: false })
       .then(({ data }) => {
-        setItems(data ?? []);
+        setItems((data ?? []).map((i) => ({ ...i, tags: i.tags ?? [] })));
         setLoading(false);
       });
   }, [supabase]);
@@ -74,6 +76,7 @@ export default function Library() {
       status: "quero",
       rating: null,
       notes: null,
+      tags: [...tagFilter],
     };
     if (!res.ok) {
       // ainda deixa preencher manualmente
@@ -96,8 +99,8 @@ export default function Library() {
 
   async function saveEdit() {
     if (!editing) return;
-    const { id, url, kind, title, description, image_url, site_name, status, rating, notes } = editing;
-    const patch = { url, kind, title, description, image_url, site_name, status, rating, notes };
+    const { id, url, kind, title, description, image_url, site_name, status, rating, notes, tags } = editing;
+    const patch = { url, kind, title, description, image_url, site_name, status, rating, notes, tags };
     const { error } = await supabase.from("library_items").update(patch).eq("id", id);
     if (error) return alert(error.message);
     setItems((list) => list.map((i) => (i.id === id ? editing : i)));
@@ -111,11 +114,27 @@ export default function Library() {
     setEditing(null);
   }
 
+  // todas as listas já usadas, com contagem, em ordem alfabética
+  const allTags = useMemo(() => {
+    const count = new Map<string, number>();
+    items.forEach((i) => i.tags.forEach((t) => count.set(t, (count.get(t) ?? 0) + 1)));
+    return [...count.entries()].sort((a, b) => a[0].localeCompare(b[0], "pt-BR"));
+  }, [items]);
+
+  function toggleTag(t: string) {
+    const next = new Set(tagFilter);
+    if (next.has(t)) next.delete(t);
+    else next.add(t);
+    setTagFilter(next);
+  }
+
   const visible = items.filter(
     (i) =>
       (kindFilter === "all" || i.kind === kindFilter) &&
-      (statusFilter === "all" || i.status === statusFilter),
+      (statusFilter === "all" || i.status === statusFilter) &&
+      [...tagFilter].every((t) => i.tags.includes(t)),
   );
+  const tagNames = allTags.map(([t]) => t);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6">
@@ -144,6 +163,7 @@ export default function Library() {
             setError(null);
           }}
           saveLabel="Salvar no acervo"
+          tagSuggestions={tagNames}
         />
       )}
 
@@ -168,6 +188,26 @@ export default function Library() {
           </button>
         ))}
       </div>
+
+      {allTags.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-xs uppercase tracking-wide text-muted">Listas</span>
+          {allTags.map(([t, n]) => (
+            <button
+              key={t}
+              onClick={() => toggleTag(t)}
+              className={`chip ${tagFilter.has(t) ? "chip-on" : ""}`}
+            >
+              {t} <span className="text-xs opacity-60">{n}</span>
+            </button>
+          ))}
+          {tagFilter.size > 0 && (
+            <button onClick={() => setTagFilter(new Set())} className="text-xs text-muted hover:text-fg">
+              limpar
+            </button>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <p className="text-muted">Carregando…</p>
@@ -208,6 +248,9 @@ export default function Library() {
                   {item.rating ? "★".repeat(item.rating) + " · " : ""}
                   {item.site_name}
                 </div>
+                {item.tags.length > 0 && (
+                  <div className="mt-1 truncate text-xs text-accent">{item.tags.join(" · ")}</div>
+                )}
               </button>
             </li>
           ))}
@@ -230,6 +273,7 @@ export default function Library() {
               onCancel={() => setEditing(null)}
               onDelete={() => remove(editing)}
               saveLabel="Salvar"
+              tagSuggestions={tagNames}
             />
           </div>
         </div>
@@ -245,6 +289,7 @@ function ItemForm({
   onCancel,
   onDelete,
   saveLabel,
+  tagSuggestions,
 }: {
   value: Draft;
   onChange: (patch: Partial<Draft>) => void;
@@ -252,6 +297,7 @@ function ItemForm({
   onCancel: () => void;
   onDelete?: () => void;
   saveLabel: string;
+  tagSuggestions: string[];
 }) {
   return (
     <div className="mb-6 flex flex-col gap-4 rounded-xl border border-line bg-surface p-4 sm:flex-row">
@@ -306,6 +352,11 @@ function ItemForm({
             ))}
           </select>
         </div>
+        <TagInput
+          value={value.tags}
+          suggestions={tagSuggestions}
+          onChange={(tags) => onChange({ tags })}
+        />
         {value.description && <p className="line-clamp-3 text-muted">{value.description}</p>}
         <textarea
           value={value.notes ?? ""}
@@ -327,6 +378,86 @@ function ItemForm({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function TagInput({
+  value,
+  suggestions,
+  onChange,
+}: {
+  value: string[];
+  suggestions: string[];
+  onChange: (tags: string[]) => void;
+}) {
+  const [text, setText] = useState("");
+  const listId = "acervo-tags";
+
+  function add(raw: string) {
+    const t = raw.trim().replace(/\s+/g, " ");
+    if (!t) return;
+    // reaproveita a grafia de uma lista existente (ignora maiúsculas/acentos)
+    const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const existing = suggestions.find((s) => norm(s) === norm(t)) ?? t;
+    if (!value.some((v) => norm(v) === norm(existing))) onChange([...value, existing]);
+    setText("");
+  }
+
+  const available = suggestions.filter((s) => !value.includes(s));
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="input flex flex-wrap items-center gap-1.5 py-1.5">
+        {value.map((t) => (
+          <span key={t} className="flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-xs">
+            {t}
+            <button
+              type="button"
+              onClick={() => onChange(value.filter((v) => v !== t))}
+              className="text-muted hover:text-fg"
+              aria-label={`Tirar da lista ${t}`}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <input
+          list={listId}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === ",") {
+              e.preventDefault();
+              add(text);
+            } else if (e.key === "Backspace" && !text && value.length) {
+              onChange(value.slice(0, -1));
+            }
+          }}
+          onBlur={() => add(text)}
+          placeholder={value.length ? "" : "Listas (ex.: Conforto, Comédia romântica) — Enter para adicionar"}
+          className="min-w-[8rem] flex-1 bg-transparent outline-none"
+        />
+        <datalist id={listId}>
+          {available.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      </div>
+      {available.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {available.slice(0, 12).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => add(s)}
+              className="rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:bg-hover hover:text-fg"
+            >
+              + {s}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
