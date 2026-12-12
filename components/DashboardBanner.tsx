@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Icon, { type IconName } from "@/components/Icon";
+import BannerArt, { periodOfHour } from "@/components/BannerArt";
 import { createClient } from "@/lib/supabase/client";
 
 export type BannerSummary = {
@@ -64,7 +65,16 @@ export default function DashboardBanner({ summary }: { summary: BannerSummary })
   ];
 
   return (
-    <section className="mb-4 rounded-xl border border-line bg-surface p-6">
+    <section className="relative mb-4 overflow-hidden rounded-xl border border-line bg-surface p-6">
+      {now && (
+        <div
+          className="pointer-events-none absolute inset-y-0 right-0 hidden w-[24rem] md:block"
+          style={{ maskImage: "linear-gradient(to left, black 55%, transparent)", WebkitMaskImage: "linear-gradient(to left, black 55%, transparent)" }}
+        >
+          <BannerArt period={periodOfHour(now.getHours())} />
+        </div>
+      )}
+      <div className="relative">
       <p className="flex items-center gap-2 text-xs capitalize text-muted">
         {g && <Icon name={g.icon} size={14} />}
         {dateLabel}
@@ -83,6 +93,7 @@ export default function DashboardBanner({ summary }: { summary: BannerSummary })
             {a.label}
           </Link>
         ))}
+      </div>
       </div>
     </section>
   );
