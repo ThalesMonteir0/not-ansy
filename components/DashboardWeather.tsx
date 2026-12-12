@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Icon from "@/components/Icon";
 import { weatherCodeInfo } from "@/lib/weatherCodes";
 
 type WeatherData = {
@@ -67,7 +68,7 @@ export default function DashboardWeather() {
   }, [load]);
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-4">
+    <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-5">
       <h2 className="text-sm font-medium text-muted">Clima agora</h2>
       {status === "loading" || status === "idle" ? (
         <p className="text-sm text-muted">Localizando…</p>
@@ -87,9 +88,9 @@ export default function DashboardWeather() {
         </div>
       ) : data ? (
         <div className="flex items-center gap-3">
-          <span className="text-4xl leading-none">{weatherCodeInfo(data.weatherCode).emoji}</span>
+          <Icon name={weatherCodeInfo(data.weatherCode).icon} size={32} className="text-accent" />
           <div>
-            <p className="text-2xl font-semibold">{data.temperature}°C</p>
+            <p className="num text-2xl font-medium">{data.temperature}°C</p>
             <p className="text-sm text-muted">
               {weatherCodeInfo(data.weatherCode).label} · {data.place}
               {data.feelsLike != null && ` · sensação ${data.feelsLike}°C`}

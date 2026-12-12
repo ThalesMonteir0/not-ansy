@@ -34,13 +34,16 @@ async function listCalendars(accessToken: string): Promise<GCalendar[]> {
   return ((data.items ?? []) as GCalendar[]).filter((c) => c.selected);
 }
 
-async function getCalendarEvents(accessToken: string, cal: GCalendar): Promise<CalendarEvent[]> {
+type Range = { timeMin: string; timeMax?: string; max: number };
+
+async function getCalendarEvents(accessToken: string, cal: GCalendar, range: Range): Promise<CalendarEvent[]> {
   const params = new URLSearchParams({
-    timeMin: new Date().toISOString(),
-    maxResults: String(MAX_RESULTS),
+    timeMin: range.timeMin,
+    maxResults: String(range.max),
     singleEvents: "true",
     orderBy: "startTime",
   });
+  if (range.timeMax) params.set("timeMax", range.timeMax);
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?${params}`,
     { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -57,9 +60,14 @@ async function getCalendarEvents(accessToken: string, cal: GCalendar): Promise<C
   }));
 }
 
-export async function getUpcomingEvents(accessToken: string): Promise<CalendarEvent[]> {
+// eventos de dia inteiro vêm só com a data ("2026-12-13"): lê como meia-noite local, não UTC
+function startMs(e: CalendarEvent) {
+  return new Date(e.allDay ? `${e.start}T00:00:00` : e.start).getTime();
+}
+
+async function collect(accessToken: string, range: Range): Promise<CalendarEvent[]> {
   const calendars = await listCalendars(accessToken);
-  const lists = await Promise.all(calendars.map((c) => getCalendarEvents(accessToken, c)));
+  const lists = await Promise.all(calendars.map((c) => getCalendarEvents(accessToken, c, range)));
 
   // o mesmo evento pode aparecer em duas agendas (convite compartilhado): deduplica por link
   const seen = new Set<string>();
@@ -71,6 +79,17 @@ export async function getUpcomingEvents(accessToken: string): Promise<CalendarEv
       seen.add(key);
       return true;
     })
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-    .slice(0, MAX_RESULTS);
+    .sort((a, b) => startMs(a) - startMs(b));
+}
+
+export async function getUpcomingEvents(accessToken: string): Promise<CalendarEvent[]> {
+  const now = Date.now();
+  // O Google devolve também eventos que já começaram mas ainda não terminaram (multi-dia),
+  // então busca uma folga por agenda e filtra pelo horário de início: só do momento atual em diante.
+  const events = await collect(accessToken, { timeMin: new Date(now).toISOString(), max: 30 });
+  return events.filter((e) => startMs(e) >= now).slice(0, MAX_RESULTS);
+}
+
+export function getEventsInRange(accessToken: string, timeMin: string, timeMax: string): Promise<CalendarEvent[]> {
+  return collect(accessToken, { timeMin, timeMax, max: 250 });
 }

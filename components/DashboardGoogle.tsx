@@ -18,7 +18,8 @@ function formatFrom(from: string) {
 }
 
 function formatEventStart(ev: CalendarEventData) {
-  const d = new Date(ev.start);
+  // dia inteiro vem só com a data: lê como local para não recuar um dia (UTC)
+  const d = new Date(ev.allDay ? `${ev.start}T00:00:00` : ev.start);
   if (ev.allDay) return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
   return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
@@ -44,11 +45,11 @@ export default function DashboardGoogle() {
   if (loading) {
     return (
       <>
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="rounded-xl border border-line bg-surface p-5">
           <h2 className="text-sm font-medium text-muted">E-mails não lidos</h2>
           <p className="mt-2 text-sm text-muted">Carregando…</p>
         </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="rounded-xl border border-line bg-surface p-5">
           <h2 className="text-sm font-medium text-muted">Próximas reuniões</h2>
           <p className="mt-2 text-sm text-muted">Carregando…</p>
         </div>
@@ -58,10 +59,10 @@ export default function DashboardGoogle() {
 
   if (!summary?.connected) {
     return (
-      <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-4 sm:col-span-2">
+      <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-5 sm:col-span-2">
         <h2 className="text-sm font-medium text-muted">Gmail e Google Calendar</h2>
         {googleStatus === "erro" && (
-          <p className="text-sm text-red-500">Não foi possível conectar sua conta Google. Tente novamente.</p>
+          <p className="text-sm text-danger">Não foi possível conectar sua conta Google. Tente novamente.</p>
         )}
         <p className="text-sm text-muted">
           Conecte sua conta Google para ver e-mails não lidos e próximas reuniões aqui.
@@ -75,7 +76,7 @@ export default function DashboardGoogle() {
 
   return (
     <>
-      <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="rounded-xl border border-line bg-surface p-5">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-medium text-muted">E-mails não lidos</h2>
           <form action="/api/google/disconnect" method="post">
@@ -86,7 +87,7 @@ export default function DashboardGoogle() {
         </div>
         {summary.gmail ? (
           <>
-            <p className="text-2xl font-semibold">{summary.gmail.unreadCount}</p>
+            <p className="num text-2xl font-medium">{summary.gmail.unreadCount}</p>
             <ul className="mt-2 flex flex-col gap-1">
               {summary.gmail.messages.map((m) => (
                 <li key={m.id} className="truncate text-sm">
@@ -100,7 +101,7 @@ export default function DashboardGoogle() {
         )}
         {summary.email && <p className="mt-2 text-xs text-muted">{summary.email}</p>}
       </div>
-      <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="rounded-xl border border-line bg-surface p-5">
         <h2 className="mb-2 text-sm font-medium text-muted">Próximas reuniões</h2>
         {summary.calendar ? (
           summary.calendar.length === 0 ? (

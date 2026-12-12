@@ -1,24 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "@/components/Icon";
 import { createClient } from "@/lib/supabase/client";
 
 type HabitKind = "build" | "avoid";
+type Schedule = "daily" | "weekdays";
 
 type HabitRow = {
   id: string;
   name: string;
   kind: HabitKind;
+  schedule?: Schedule | null; // ausente em bancos sem a migration 0008 → todos os dias
   position: number;
   archived: boolean;
+  created_at: string;
 };
 
-type CheckRow = {
-  id: string;
-  habit_id: string;
-  date: string; // YYYY-MM-DD
-  checked: boolean;
-};
+type CheckRow = { habit_id: string; date: string; checked: boolean };
 
 type DayRow = {
   id: string;
@@ -31,89 +30,153 @@ const MONTH_NAMES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
-const WEEKDAY_ABBR = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const WEEKDAY_ABBR = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"];
 const SLEEP_OPTIONS = [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7];
+// uma cor por hábito, escolhidas para funcionar nos temas claro e escuro
+const PALETTE = ["#e05d5d", "#7ab648", "#d8a31f", "#4f8fd8", "#a35fd1", "#2fb5a5", "#e07a3c", "#d85f9c"];
+
+function isWeekend(iso: string) {
+  const dow = new Date(`${iso}T00:00:00`).getDay();
+  return dow === 0 || dow === 6;
+}
+// o hábito vale neste dia? (dias úteis não valem sábado e domingo)
+function appliesOn(h: HabitRow, iso: string) {
+  return h.schedule !== "weekdays" || !isWeekend(iso);
+}
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");
 }
-
 function isoDate(year: number, month: number, day: number) {
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }
-
+function toISO(d: Date) {
+  return isoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
 function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate();
+}
+function mondayOf(date: Date) {
+  const d = new Date(date);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+function addDays(d: Date, n: number) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
+}
+function weekRangeLabel(monday: Date) {
+  const end = addDays(monday, 6);
+  const month = (d: Date) => d.toLocaleDateString("pt-BR", { month: "long" });
+  if (monday.getMonth() === end.getMonth()) return `${monday.getDate()} a ${end.getDate()} de ${month(end)}`;
+  const short = (d: Date) => d.toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(".", "");
+  return `${short(monday)} a ${short(end)}`;
 }
 
 export default function HabitTracker() {
   const supabase = useMemo(() => createClient(), []);
-  const today = useMemo(() => new Date(), []);
-  const currentYear = today.getFullYear();
-  const currentMonth = today.getMonth() + 1;
-  const todayISO = useMemo(
-    () => isoDate(currentYear, currentMonth, today.getDate()),
-    [currentYear, currentMonth, today],
-  );
+  const now = useMemo(() => new Date(), []);
+  const todayISO = toISO(now);
 
-  const YEARS = useMemo(
-    () => Array.from({ length: 9 }, (_, i) => currentYear - 7 + i),
-    [currentYear],
-  );
+  const [monday, setMonday] = useState(() => mondayOf(now));
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [selected, setSelected] = useState(todayISO);
 
-  const [year, setYear] = useState(currentYear);
-  const [month, setMonth] = useState(currentMonth);
   const [habits, setHabits] = useState<HabitRow[]>([]);
-  const [checks, setChecks] = useState<CheckRow[]>([]);
+  const [checked, setChecked] = useState<Set<string>>(new Set()); // "habitId:date"
   const [days, setDays] = useState<DayRow[]>([]);
-  const [loadingHabits, setLoadingHabits] = useState(true);
-  const [loadingMonth, setLoadingMonth] = useState(true);
-  const [newBuildName, setNewBuildName] = useState("");
-  const [newAvoidName, setNewAvoidName] = useState("");
+  const [loading, setLoading] = useState(true);
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [newName, setNewName] = useState("");
+  const [newKind, setNewKind] = useState<HabitKind>("build");
+  const [newSchedule, setNewSchedule] = useState<Schedule>("daily");
+
+  // hábitos e todos os checks marcados (paginado: o Supabase devolve no máximo 1000 por consulta)
   useEffect(() => {
     (async () => {
-      const { data } = await supabase
+      const { data: hs } = await supabase
         .from("habit_tracker_habits")
         .select("*")
-        .order("kind", { ascending: true })
-        .order("position", { ascending: true });
-      setHabits(data ?? []);
-      setLoadingHabits(false);
+        .order("created_at", { ascending: true });
+      const all: CheckRow[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data } = await supabase
+          .from("habit_tracker_checks")
+          .select("habit_id, date, checked")
+          .eq("checked", true)
+          .range(from, from + 999);
+        all.push(...((data ?? []) as CheckRow[]));
+        if (!data || data.length < 1000) break;
+      }
+      setHabits((hs ?? []) as HabitRow[]);
+      setChecked(new Set(all.map((c) => `${c.habit_id}:${c.date}`)));
+      setLoading(false);
     })();
   }, [supabase]);
 
+  // notas e sono do mês exibido
   useEffect(() => {
     (async () => {
-      setLoadingMonth(true);
-      const monthStart = isoDate(year, month, 1);
-      const monthEnd = isoDate(year, month, daysInMonth(year, month));
-      const [{ data: checkData }, { data: dayData }] = await Promise.all([
-        supabase.from("habit_tracker_checks").select("*").gte("date", monthStart).lte("date", monthEnd),
-        supabase.from("habit_tracker_days").select("*").gte("date", monthStart).lte("date", monthEnd),
-      ]);
-      setChecks(checkData ?? []);
-      setDays(dayData ?? []);
-      setLoadingMonth(false);
+      const { data } = await supabase
+        .from("habit_tracker_days")
+        .select("*")
+        .gte("date", isoDate(year, month, 1))
+        .lte("date", isoDate(year, month, daysInMonth(year, month)));
+      setDays((data ?? []) as DayRow[]);
     })();
   }, [supabase, year, month]);
 
-  const buildHabits = habits.filter((h) => h.kind === "build" && !h.archived);
-  const avoidHabits = habits.filter((h) => h.kind === "avoid" && !h.archived);
-  const numDays = daysInMonth(year, month);
-  const dayList = Array.from({ length: numDays }, (_, i) => i + 1);
+  // a cor é estável: depende da ordem de criação, contando também os arquivados
+  const colorOf = useMemo(() => {
+    const map = new Map<string, string>();
+    habits.forEach((h, i) => map.set(h.id, PALETTE[i % PALETTE.length]));
+    return (id: string) => map.get(id) ?? PALETTE[0];
+  }, [habits]);
 
-  async function addHabit(kind: HabitKind, name: string) {
-    const t = name.trim();
-    if (!t) return;
-    const count = habits.filter((h) => h.kind === kind).length;
+  const active = habits.filter((h) => !h.archived);
+  const isDone = (habitId: string, date: string) => checked.has(`${habitId}:${date}`);
+
+  async function toggle(habitId: string, date: string) {
+    const habit = habits.find((h) => h.id === habitId);
+    if (date > todayISO || (habit && !appliesOn(habit, date))) return;
+    const key = `${habitId}:${date}`;
+    const next = !checked.has(key);
+    const apply = (value: boolean) =>
+      setChecked((prev) => {
+        const s = new Set(prev);
+        if (value) s.add(key);
+        else s.delete(key);
+        return s;
+      });
+    apply(next);
+    const { error } = await supabase
+      .from("habit_tracker_checks")
+      .upsert({ habit_id: habitId, date, checked: next }, { onConflict: "habit_id,date" });
+    if (error) {
+      apply(!next);
+      alert(error.message);
+    }
+  }
+
+  async function addHabit(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    const position = habits.filter((h) => h.kind === newKind).length;
     const { data, error } = await supabase
       .from("habit_tracker_habits")
-      .insert({ name: t, kind, position: count })
+      .insert({ name, kind: newKind, schedule: newSchedule, position })
       .select()
       .single();
     if (error) return alert(error.message);
-    setHabits((list) => [...list, data]);
+    setHabits((list) => [...list, data as HabitRow]);
+    setNewName("");
+    setNewSchedule("daily");
+    dialogRef.current?.close();
   }
 
   async function archiveHabit(habit: HabitRow) {
@@ -122,87 +185,59 @@ export default function HabitTracker() {
     await supabase.from("habit_tracker_habits").update({ archived: true }).eq("id", habit.id);
   }
 
-  function getCheck(habitId: string, date: string) {
-    return checks.find((c) => c.habit_id === habitId && c.date === date)?.checked ?? false;
+  // ofensiva: dias seguidos até hoje (se hoje ainda não foi marcado, conta a partir de ontem).
+  // Em hábitos de dias úteis, sábado e domingo são ignorados: não somam e não quebram.
+  function streakOf(habit: HabitRow) {
+    let d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    const skip = (x: Date) => !appliesOn(habit, toISO(x));
+    while (skip(d)) d = addDays(d, -1);
+    if (!isDone(habit.id, toISO(d))) {
+      d = addDays(d, -1);
+      while (skip(d)) d = addDays(d, -1);
+    }
+    let n = 0;
+    while (isDone(habit.id, toISO(d))) {
+      n++;
+      d = addDays(d, -1);
+      while (skip(d)) d = addDays(d, -1);
+      if (n > 5000) break;
+    }
+    return n;
   }
 
-  async function toggleCheck(habitId: string, date: string) {
-    const next = !getCheck(habitId, date);
-    setChecks((list) => {
-      const idx = list.findIndex((c) => c.habit_id === habitId && c.date === date);
-      if (idx === -1) return [...list, { id: `${habitId}:${date}`, habit_id: habitId, date, checked: next }];
-      const copy = [...list];
-      copy[idx] = { ...copy[idx], checked: next };
-      return copy;
-    });
-    const { data, error } = await supabase
-      .from("habit_tracker_checks")
-      .upsert({ habit_id: habitId, date, checked: next }, { onConflict: "habit_id,date" })
-      .select()
-      .single();
-    if (error) return alert(error.message);
-    setChecks((list) => {
-      const idx = list.findIndex((c) => c.habit_id === habitId && c.date === date);
-      if (idx === -1) return [...list, data];
-      const copy = [...list];
-      copy[idx] = data;
-      return copy;
-    });
+  function changeMonth(delta: number) {
+    const d = new Date(year, month - 1 + delta, 1);
+    setYear(d.getFullYear());
+    setMonth(d.getMonth() + 1);
+    const sameAsToday = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    setSelected(sameAsToday ? todayISO : isoDate(d.getFullYear(), d.getMonth() + 1, 1));
   }
 
-  function getDay(date: string) {
-    return days.find((d) => d.date === date);
-  }
-
-  async function saveNote(date: string, note: string) {
-    const existing = getDay(date);
+  async function saveDay(date: string, patch: { note?: string | null; sleep_hours?: number | null }) {
+    const existing = days.find((d) => d.date === date);
+    const merged = {
+      note: existing?.note ?? null,
+      sleep_hours: existing?.sleep_hours ?? null,
+      ...patch,
+    };
     setDays((list) => {
       const idx = list.findIndex((d) => d.date === date);
-      if (idx === -1) return [...list, { id: date, date, note, sleep_hours: null }];
+      if (idx === -1) return [...list, { id: date, date, ...merged }];
       const copy = [...list];
-      copy[idx] = { ...copy[idx], note };
-      return copy;
-    });
-    const { data, error } = await supabase
-      .from("habit_tracker_days")
-      .upsert({ date, note, sleep_hours: existing?.sleep_hours ?? null }, { onConflict: "user_id,date" })
-      .select()
-      .single();
-    if (error) return alert(error.message);
-    setDays((list) => {
-      const idx = list.findIndex((d) => d.date === date);
-      if (idx === -1) return [...list, data];
-      const copy = [...list];
-      copy[idx] = data;
-      return copy;
-    });
-  }
-
-  async function saveSleep(date: string, hours: number | null) {
-    const existing = getDay(date);
-    setDays((list) => {
-      const idx = list.findIndex((d) => d.date === date);
-      if (idx === -1) return [...list, { id: date, date, note: null, sleep_hours: hours }];
-      const copy = [...list];
-      copy[idx] = { ...copy[idx], sleep_hours: hours };
+      copy[idx] = { ...copy[idx], ...merged };
       return copy;
     });
     const { data, error } = await supabase
       .from("habit_tracker_days")
-      .upsert({ date, note: existing?.note ?? null, sleep_hours: hours }, { onConflict: "user_id,date" })
+      .upsert({ date, ...merged }, { onConflict: "user_id,date" })
       .select()
       .single();
     if (error) return alert(error.message);
-    setDays((list) => {
-      const idx = list.findIndex((d) => d.date === date);
-      if (idx === -1) return [...list, data];
-      const copy = [...list];
-      copy[idx] = data;
-      return copy;
-    });
+    setDays((list) => list.map((d) => (d.date === date ? (data as DayRow) : d)));
   }
 
-  if (loadingHabits) {
+  if (loading) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-6">
         <p className="text-muted">Carregando…</p>
@@ -210,254 +245,381 @@ export default function HabitTracker() {
     );
   }
 
+  const dueToday = active.filter((h) => appliesOn(h, todayISO));
+  const doneToday = dueToday.filter((h) => isDone(h.id, todayISO)).length;
+  const todayLabel = now.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+
+  // ---- estatísticas do mês: o total é o mês inteiro (todos os dias, ou só os dias úteis)
+  const monthStartISO = isoDate(year, month, 1);
+  const stats = active.map((h) => {
+    let possible = 0;
+    let done = 0;
+    for (let d = parseDay(monthStartISO); d.getMonth() === month - 1; d = addDays(d, 1)) {
+      const iso = toISO(d);
+      if (!appliesOn(h, iso)) continue;
+      possible++;
+      if (isDone(h.id, iso)) done++;
+    }
+    return { habit: h, possible, done, pct: possible ? Math.round((done / possible) * 100) : null };
+  });
+  const totalPossible = stats.reduce((s, x) => s + x.possible, 0);
+  const totalDone = stats.reduce((s, x) => s + x.done, 0);
+  const monthPct = totalPossible ? Math.round((totalDone / totalPossible) * 100) : null;
+
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="input">
-          {YEARS.map((y) => (
-            <option key={y} value={y}>{y}</option>
-          ))}
-        </select>
-        <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="input">
-          {MONTH_NAMES.map((m, i) => (
-            <option key={m} value={i + 1}>{m}</option>
-          ))}
-        </select>
-        <button
-          onClick={() => {
-            setYear(currentYear);
-            setMonth(currentMonth);
-          }}
-          className="btn-ghost text-sm"
-        >
-          Mês atual
-        </button>
-      </div>
-
-      <div className="mb-4 flex flex-wrap gap-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            addHabit("build", newBuildName);
-            setNewBuildName("");
-          }}
-          className="flex items-center gap-2"
-        >
-          <input
-            value={newBuildName}
-            onChange={(e) => setNewBuildName(e.target.value)}
-            placeholder="+ novo hábito"
-            className="input text-sm"
+    <main className="mx-auto max-w-6xl px-4 py-6 md:px-6">
+      <header className="mb-6">
+        <h1 className="text-2xl font-medium tracking-[-0.01em]">Hábitos</h1>
+        <p className="mt-1 text-sm capitalize text-muted">Hoje, {todayLabel}</p>
+        <p className="mt-3 text-lg">
+          <span className="num">{doneToday}</span> de <span className="num">{dueToday.length}</span> feitos hoje
+        </p>
+        <div className="mt-2 h-1.5 max-w-sm overflow-hidden rounded-full bg-hover">
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-300"
+            style={{ width: `${dueToday.length ? (doneToday / dueToday.length) * 100 : 0}%` }}
           />
-          <button type="submit" className="btn-ghost text-sm" disabled={!newBuildName.trim()}>
-            Adicionar
-          </button>
-        </form>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            addHabit("avoid", newAvoidName);
-            setNewAvoidName("");
-          }}
-          className="flex items-center gap-2"
-        >
-          <input
-            value={newAvoidName}
-            onChange={(e) => setNewAvoidName(e.target.value)}
-            placeholder="+ novo vício a evitar"
-            className="input text-sm"
-          />
-          <button type="submit" className="btn-ghost text-sm" disabled={!newAvoidName.trim()}>
-            Adicionar
-          </button>
-        </form>
-      </div>
+        </div>
+      </header>
 
-      {loadingMonth ? (
-        <p className="text-muted">Carregando…</p>
-      ) : (
-        <>
-          {buildHabits.length === 0 && avoidHabits.length === 0 && (
-            <p className="mb-3 text-sm text-muted">
-              Nenhum hábito cadastrado ainda. Adicione um acima para começar a marcar os dias.
-            </p>
-          )}
+      {/* ===== Semana ===== */}
+      <section className="mb-4 rounded-xl border border-line bg-surface p-5">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <h2 className="text-base font-medium">Semana</h2>
+          <div className="flex items-center gap-1">
+            <button onClick={() => setMonday((m) => addDays(m, -7))} className="btn-ghost" aria-label="Semana anterior">
+              <Icon name="chevronLeft" size={18} />
+            </button>
+            <span className="min-w-40 text-center text-sm">{weekRangeLabel(monday)}</span>
+            <button onClick={() => setMonday((m) => addDays(m, 7))} className="btn-ghost" aria-label="Próxima semana">
+              <Icon name="chevron" size={18} />
+            </button>
+          </div>
+        </div>
 
-          <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-            <table className="w-full min-w-max border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-line">
-                  <th rowSpan={2} className="sticky left-0 z-10 bg-surface px-2 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted">
-                    Dia
-                  </th>
-                  <th rowSpan={2} className="px-2 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted">
-                    Nota memorável
-                  </th>
-                  {buildHabits.length > 0 && (
-                    <th colSpan={buildHabits.length} className="px-2 py-1 text-center text-xs font-medium uppercase tracking-wide text-muted">
-                      Hábitos
-                    </th>
-                  )}
-                  {avoidHabits.length > 0 && (
-                    <th
-                      colSpan={avoidHabits.length}
-                      className="border-l border-line px-2 py-1 text-center text-xs font-medium uppercase tracking-wide text-muted"
-                    >
-                      Hábitos a evitar
-                    </th>
-                  )}
-                  <th rowSpan={2} className="px-2 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted">
-                    Sono (h)
-                  </th>
-                </tr>
-                <tr className="border-b border-line">
-                  {buildHabits.map((h) => (
-                    <th key={h.id} className="whitespace-nowrap px-2 py-1 text-center font-normal">
-                      <span className="mr-1">{h.name}</span>
-                      <button
-                        onClick={() => archiveHabit(h)}
-                        className="text-xs text-muted hover:text-red-500"
-                        title="Arquivar hábito"
-                      >
-                        ×
-                      </button>
-                    </th>
-                  ))}
-                  {avoidHabits.map((h, i) => (
-                    <th
-                      key={h.id}
-                      className={`whitespace-nowrap px-2 py-1 text-center font-normal ${i === 0 ? "border-l border-line" : ""}`}
-                    >
-                      <span className="mr-1">{h.name}</span>
-                      <button
-                        onClick={() => archiveHabit(h)}
-                        className="text-xs text-muted hover:text-red-500"
-                        title="Arquivar hábito"
-                      >
-                        ×
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {dayList.map((day) => {
-                  const date = isoDate(year, month, day);
-                  const weekday = WEEKDAY_ABBR[new Date(year, month - 1, day).getDay()];
-                  const row = getDay(date);
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[34rem] border-collapse">
+            <thead>
+              <tr>
+                <th className="w-48 pb-2" />
+                {weekDays.map((d, i) => {
+                  const iso = toISO(d);
                   return (
-                    <DayRow
-                      key={date}
-                      date={date}
-                      day={day}
-                      weekday={weekday}
-                      isToday={date === todayISO}
-                      note={row?.note ?? ""}
-                      sleepHours={row?.sleep_hours ?? null}
-                      buildHabits={buildHabits}
-                      avoidHabits={avoidHabits}
-                      getCheck={getCheck}
-                      onToggleCheck={toggleCheck}
-                      onSaveNote={saveNote}
-                      onSaveSleep={saveSleep}
-                    />
+                    <th key={iso} className="pb-2 text-center font-normal">
+                      <span className={`block text-[11px] ${iso === todayISO ? "font-medium text-danger" : "text-muted"}`}>
+                        {WEEKDAY_ABBR[i]}
+                      </span>
+                      <span className={`num block text-xs ${iso === todayISO ? "font-medium text-danger" : "text-muted"}`}>
+                        {d.getDate()}
+                      </span>
+                    </th>
                   );
                 })}
-              </tbody>
-            </table>
+                <th className="w-20 pb-2 text-center text-[11px] font-normal text-muted">OFENSIVA</th>
+              </tr>
+            </thead>
+            <tbody>
+              {active.map((h) => {
+                const streak = streakOf(h);
+                const color = colorOf(h.id);
+                return (
+                  <tr key={h.id} className="group border-t border-line">
+                    <td className="py-2 pr-2">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{h.name}</p>
+                          <p className="text-xs text-muted">{h.kind === "avoid" ? "Evitar" : "Construir"} · {h.schedule === "weekdays" ? "Dias úteis" : "Todos os dias"}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => archiveHabit(h)}
+                          className="ml-auto text-xs text-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+                          title="Arquivar hábito"
+                          aria-label={`Arquivar ${h.name}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </td>
+                    {weekDays.map((d) => {
+                      const iso = toISO(d);
+                      const future = iso > todayISO;
+                      const done = isDone(h.id, iso);
+                      if (!appliesOn(h, iso)) {
+                        return (
+                          <td key={iso} className="py-2 text-center text-muted/50" title="Não vale no fim de semana">
+                            –
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={iso} className="py-2 text-center">
+                          <button
+                            onClick={() => toggle(h.id, iso)}
+                            disabled={future}
+                            role="checkbox"
+                            aria-checked={done}
+                            aria-label={`${h.name}, ${iso}`}
+                            className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full border-2 transition-[background-color,opacity] ${
+                              future ? "cursor-default border-line opacity-40" : done ? "" : "hover:bg-hover"
+                            }`}
+                            style={done ? { background: color, borderColor: color, color: "#fff" } : future ? undefined : { borderColor: iso === todayISO ? color : "var(--line)" }}
+                          >
+                            {done && <Icon name="check" size={14} />}
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td className="py-2 text-center">
+                      <span className={`num inline-flex items-center gap-1 text-sm ${streak > 0 ? "" : "text-muted"}`}>
+                        <Icon name="flame" size={15} className={streak > 0 ? "text-danger" : ""} />
+                        {streak}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {active.length === 0 && (
+          <p className="py-4 text-center text-sm text-muted">Nenhum hábito ainda. Crie o primeiro abaixo.</p>
+        )}
+
+        <button
+          onClick={() => dialogRef.current?.showModal()}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line py-3 text-sm text-muted transition-colors hover:bg-hover"
+        >
+          <Icon name="plus" size={16} />
+          Novo hábito
+        </button>
+      </section>
+
+      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+        {/* ===== O mês ===== */}
+        <section className="rounded-xl border border-line bg-surface p-5">
+          <div className="mb-4 flex items-start justify-between border-b border-line pb-4">
+            <div>
+              <h2 className="text-base font-medium">O mês</h2>
+              <p className="mt-0.5 text-xs uppercase text-muted">
+                {MONTH_NAMES[month - 1]} de {year}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="num text-3xl font-medium">{monthPct === null ? "—" : `${monthPct}%`}</p>
+              <p className="text-xs uppercase text-muted">dos hábitos feitos</p>
+            </div>
           </div>
 
-          <div className="mt-6">
-            <h2 className="mb-2 text-sm font-medium text-muted">
-              Qualidade do sono — {MONTH_NAMES[month - 1]} de {year}
+          <ul className="flex flex-col gap-4">
+            {stats.map(({ habit, possible, done, pct }) => (
+              <li key={habit.id}>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="flex min-w-0 items-center gap-2 font-medium">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(habit.id) }} />
+                    <span className="truncate">{habit.name}</span>
+                  </span>
+                  <span className="num shrink-0 text-xs text-muted">
+                    {done} {done === 1 ? "VEZ" : "VEZES"} <b className="ml-2 text-sm text-fg">{pct === null ? "—" : `${pct}%`}</b>
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-hover">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-300"
+                    style={{ width: `${pct ?? 0}%`, background: colorOf(habit.id) }}
+                  />
+                </div>
+                <p className="mt-1 text-xs text-muted">
+                  {done} de {possible} {possible === 1 ? "dia" : "dias"} {habit.schedule === "weekdays" ? "úteis" : "no mês"}
+                </p>
+              </li>
+            ))}
+            {stats.length === 0 && <li className="text-sm text-muted">Sem hábitos para calcular.</li>}
+          </ul>
+        </section>
+
+        {/* ===== Calendário ===== */}
+        <section className="rounded-xl border border-line bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <button onClick={() => changeMonth(-1)} className="btn-ghost" aria-label="Mês anterior">
+              <Icon name="chevronLeft" size={18} />
+            </button>
+            <h2 className="text-base font-medium">
+              {MONTH_NAMES[month - 1]} de {year}
             </h2>
-            <SleepChart year={year} month={month} numDays={numDays} days={days} />
+            <button onClick={() => changeMonth(1)} className="btn-ghost" aria-label="Próximo mês">
+              <Icon name="chevron" size={18} />
+            </button>
           </div>
-        </>
-      )}
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {WEEKDAY_ABBR.map((w) => (
+              <span key={w} className="pb-1 text-center text-[11px] text-muted">
+                {w}
+              </span>
+            ))}
+            {Array.from({ length: (new Date(year, month - 1, 1).getDay() + 6) % 7 }, (_, i) => (
+              <span key={`b${i}`} />
+            ))}
+            {Array.from({ length: daysInMonth(year, month) }, (_, i) => {
+              const day = i + 1;
+              const iso = isoDate(year, month, day);
+              const doneHabits = active.filter((h) => appliesOn(h, iso) && isDone(h.id, iso));
+              const isToday = iso === todayISO;
+              const isSel = iso === selected;
+              return (
+                <button
+                  key={iso}
+                  onClick={() => setSelected(iso)}
+                  aria-label={`Dia ${day}`}
+                  aria-pressed={isSel}
+                  className={`flex min-h-14 flex-col items-start justify-between rounded-lg p-1.5 text-left transition-colors ${
+                    doneHabits.length ? "bg-accent-soft" : "bg-bg"
+                  } ${isSel ? "ring-1 ring-accent" : "hover:bg-hover"}`}
+                >
+                  <span
+                    className={`num flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs ${
+                      isToday ? "bg-danger font-medium text-white" : "text-fg-2"
+                    }`}
+                  >
+                    {day}
+                  </span>
+                  <span className="flex flex-wrap gap-0.5">
+                    {doneHabits.map((h) => (
+                      <i key={h.id} className="h-1.5 w-1.5 rounded-full" style={{ background: colorOf(h.id) }} />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+            {active.map((h) => (
+              <span key={h.id} className="flex items-center gap-1.5">
+                <i className="h-2 w-2 rounded-full" style={{ background: colorOf(h.id) }} />
+                {h.name}
+              </span>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* ===== Sono ===== */}
+      <section className="rounded-xl border border-line bg-surface p-5">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-base font-medium">Sono</h2>
+            <p className="mt-0.5 text-xs uppercase text-muted">
+              {MONTH_NAMES[month - 1]} de {year}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Dia
+              <input
+                type="date"
+                value={selected}
+                max={todayISO}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (!v) return;
+                  setSelected(v);
+                  setYear(Number(v.slice(0, 4)));
+                  setMonth(Number(v.slice(5, 7)));
+                }}
+                className="input text-sm text-fg"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Horas de sono
+              <select
+                value={days.find((d) => d.date === selected)?.sleep_hours ?? ""}
+                onChange={(e) => saveDay(selected, { sleep_hours: e.target.value === "" ? null : Number(e.target.value) })}
+                className="input w-32 text-sm text-fg"
+              >
+                <option value="">—</option>
+                {SLEEP_OPTIONS.map((h) => (
+                  <option key={h} value={h}>
+                    {h}h
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+        <p className="mb-2 text-xs text-muted">Escolha o dia aqui ou no calendário acima e registre as horas dormidas.</p>
+        <SleepChart year={year} month={month} numDays={daysInMonth(year, month)} days={days} />
+      </section>
+
+      <dialog
+        ref={dialogRef}
+        onClick={(e) => e.target === e.currentTarget && dialogRef.current?.close()}
+        className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-xl border border-line bg-surface p-5 text-fg backdrop:bg-black/50"
+      >
+        <form onSubmit={addHabit} className="flex flex-col gap-3">
+          <h3 className="text-sm font-medium">Novo hábito</h3>
+          <input
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Nome do hábito"
+            className="input text-sm"
+            autoFocus
+          />
+          <div className="flex gap-2">
+            {(["build", "avoid"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setNewKind(k)}
+                className={`chip flex-1 ${newKind === k ? "chip-on" : ""}`}
+              >
+                {k === "build" ? "Construir" : "Evitar"}
+              </button>
+            ))}
+          </div>
+          <div>
+            <p className="mb-1 text-xs text-muted">Com que frequência?</p>
+            <div className="flex gap-2">
+              {(
+                [
+                  ["daily", "Todos os dias"],
+                  ["weekdays", "Só dias úteis"],
+                ] as const
+              ).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setNewSchedule(v)}
+                  className={`chip flex-1 ${newSchedule === v ? "chip-on" : ""}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {newSchedule === "weekdays" && (
+              <p className="mt-1 text-xs text-muted">Sábado e domingo não contam nas métricas nem quebram a ofensiva.</p>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => dialogRef.current?.close()} className="btn-ghost text-sm">
+              Cancelar
+            </button>
+            <button type="submit" className="btn-primary text-sm" disabled={!newName.trim()}>
+              Adicionar
+            </button>
+          </div>
+        </form>
+      </dialog>
     </main>
   );
 }
 
-function DayRow({
-  date,
-  day,
-  weekday,
-  isToday,
-  note,
-  sleepHours,
-  buildHabits,
-  avoidHabits,
-  getCheck,
-  onToggleCheck,
-  onSaveNote,
-  onSaveSleep,
-}: {
-  date: string;
-  day: number;
-  weekday: string;
-  isToday: boolean;
-  note: string;
-  sleepHours: number | null;
-  buildHabits: HabitRow[];
-  avoidHabits: HabitRow[];
-  getCheck: (habitId: string, date: string) => boolean;
-  onToggleCheck: (habitId: string, date: string) => void;
-  onSaveNote: (date: string, note: string) => void;
-  onSaveSleep: (date: string, hours: number | null) => void;
-}) {
-  const [noteDraft, setNoteDraft] = useState(note);
-
-  return (
-    <tr className={`border-b border-line ${isToday ? "bg-accent-soft/30" : ""}`}>
-      <td className="sticky left-0 z-10 whitespace-nowrap bg-surface px-2 py-1 text-xs text-muted">
-        {pad2(day)} {weekday}
-      </td>
-      <td className="px-2 py-1">
-        <input
-          value={noteDraft}
-          onChange={(e) => setNoteDraft(e.target.value)}
-          onBlur={() => {
-            if (noteDraft !== note) onSaveNote(date, noteDraft);
-          }}
-          placeholder="algo memorável…"
-          className="input w-56 text-sm"
-        />
-      </td>
-      {buildHabits.map((h) => (
-        <td key={h.id} className="px-2 py-1 text-center">
-          <input
-            type="checkbox"
-            checked={getCheck(h.id, date)}
-            onChange={() => onToggleCheck(h.id, date)}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-        </td>
-      ))}
-      {avoidHabits.map((h, i) => (
-        <td key={h.id} className={`px-2 py-1 text-center ${i === 0 ? "border-l border-line" : ""}`}>
-          <input
-            type="checkbox"
-            checked={getCheck(h.id, date)}
-            onChange={() => onToggleCheck(h.id, date)}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-        </td>
-      ))}
-      <td className="px-2 py-1">
-        <select
-          value={sleepHours ?? ""}
-          onChange={(e) => onSaveSleep(date, e.target.value === "" ? null : Number(e.target.value))}
-          className="input text-sm"
-        >
-          <option value="">—</option>
-          {SLEEP_OPTIONS.map((h) => (
-            <option key={h} value={h}>{h}h</option>
-          ))}
-        </select>
-      </td>
-    </tr>
-  );
+function parseDay(iso: string) {
+  return new Date(`${iso}T00:00:00`);
 }
 
 function SleepChart({
@@ -513,7 +675,7 @@ function SleepChart({
   const hovered = hoverDay != null ? points.find((p) => p.day === hoverDay) : null;
 
   return (
-    <div className="relative overflow-x-auto rounded-xl border border-line bg-surface p-3">
+    <div className="relative overflow-x-auto">
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="block">
         {gridValues.map((v) => (
           <g key={v}>
@@ -560,7 +722,7 @@ function SleepChart({
       </svg>
       {hovered && hovered.hours != null && (
         <div
-          className="pointer-events-none absolute rounded-md border border-line bg-bg px-2 py-1 text-xs shadow-sm"
+          className="pointer-events-none absolute rounded-lg border border-line bg-bg px-2 py-1 text-xs shadow-sm"
           style={{
             left: `${(x(hovered.day) / width) * 100}%`,
             top: `${(y(hovered.hours) / height) * 100}%`,

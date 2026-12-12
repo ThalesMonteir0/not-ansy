@@ -26,13 +26,13 @@ export default function LoginPage() {
 
   return (
     <main className="mx-auto flex min-h-[80vh] max-w-sm flex-col justify-center px-4">
-      <h1 className="mb-2 text-2xl font-semibold">Entrar</h1>
+      <h1 className="mb-2 text-2xl font-medium tracking-[-0.02em]">Entrar</h1>
       <p className="mb-6 text-sm text-muted">
-        Enviaremos um link mágico para o seu e-mail.
+        Enviamos um link de acesso para o seu e-mail.
       </p>
       {status === "sent" ? (
         <p className="rounded-lg border border-line bg-surface p-4 text-sm">
-          Pronto! Confira sua caixa de entrada em <b>{email}</b>.
+          Link enviado. Confira a caixa de entrada de <span className="font-medium">{email}</span>.
         </p>
       ) : (
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
@@ -47,7 +47,7 @@ export default function LoginPage() {
           <button className="btn-primary" disabled={status === "sending"}>
             {status === "sending" ? "Enviando…" : "Enviar link"}
           </button>
-          {status === "error" && <p className="text-sm text-red-500">{message}</p>}
+          {status === "error" && <p className="text-sm text-danger">{message}</p>}
         </form>
       )}
     </main>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "@/components/Icon";
 
 export type Folder = { id: string; name: string; parent_id: string | null };
 export type EntryKind = "note" | "drawing";
@@ -188,14 +189,12 @@ export default function FileTree(props: Props) {
         <button
           {...dragProps({ type: "entry", id: e.id })}
           onClick={() => props.onSelect(e)}
-          className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition ${
+          className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm transition-colors ${
             e.id === selectedId ? "bg-accent-soft text-fg" : "text-fg/85 hover:bg-hover"
           }`}
           title={entryLabel(e)}
         >
-          <span className="w-4 shrink-0 text-center text-xs opacity-70" aria-hidden>
-            {e.kind === "drawing" ? "✏️" : "📝"}
-          </span>
+          <Icon name={e.kind === "drawing" ? "pencil" : "note"} className="text-muted" />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{entryLabel(e)}</span>
             {showPath && e.folder_id && (
@@ -215,7 +214,7 @@ export default function FileTree(props: Props) {
     return (
       <li key={f.id} {...dropProps(f.id)}>
         <div
-          className={`group relative flex items-center rounded-md transition ${
+          className={`group relative flex items-center rounded-lg transition-colors ${
             isDrop ? "bg-accent-soft ring-1 ring-accent" : activeFolderId === f.id ? "bg-hover/60" : "hover:bg-hover"
           }`}
         >
@@ -267,11 +266,11 @@ export default function FileTree(props: Props) {
           {menu === f.id && (
             <div
               onClick={(ev) => ev.stopPropagation()}
-              className="absolute right-0 top-full z-30 mt-1 w-48 rounded-md border border-line bg-bg py-1 text-sm shadow-lg"
+              className="absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-line bg-bg py-1 text-sm shadow-lg"
             >
-              <MenuItem onClick={() => (setMenu(null), create("note", f.id))}>📝 Nova nota aqui</MenuItem>
-              <MenuItem onClick={() => (setMenu(null), create("drawing", f.id))}>✏️ Novo desenho aqui</MenuItem>
-              <MenuItem onClick={() => (setMenu(null), newFolder(f.id))}>📁 Nova subpasta</MenuItem>
+              <MenuItem onClick={() => (setMenu(null), create("note", f.id))}><Icon name="note" className="mr-2 inline" />Nova nota aqui</MenuItem>
+              <MenuItem onClick={() => (setMenu(null), create("drawing", f.id))}><Icon name="pencil" className="mr-2 inline" />Novo desenho aqui</MenuItem>
+              <MenuItem onClick={() => (setMenu(null), newFolder(f.id))}><Icon name="folder" className="mr-2 inline" />Nova subpasta</MenuItem>
               <MenuItem onClick={() => (setMenu(null), setEditing(f.id))}>Renomear</MenuItem>
               <MenuItem onClick={() => (setMenu(null), props.onDeleteFolder(f.id))} danger>
                 Apagar pasta
@@ -296,16 +295,16 @@ export default function FileTree(props: Props) {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-0.5 px-3 pb-2 text-muted">
         <IconBtn title="Nova nota" onClick={() => create("note", activeFolderId)}>
-          📝
+          <Icon name="note" />
         </IconBtn>
         <IconBtn title="Novo desenho" onClick={() => create("drawing", activeFolderId)}>
-          ✏️
+          <Icon name="pencil" />
         </IconBtn>
         <IconBtn title="Nova pasta" onClick={() => newFolder(activeFolderId)}>
-          📁
+          <Icon name="folder" />
         </IconBtn>
         <IconBtn title="Recolher todas as pastas" onClick={() => setOpenPersist(new Set())}>
-          ⇊
+          <Icon name="collapse" />
         </IconBtn>
         {activeFolderId && (
           <button
@@ -313,7 +312,7 @@ export default function FileTree(props: Props) {
             className="ml-auto truncate rounded px-1.5 text-xs hover:bg-hover hover:text-fg"
             title="Novos itens vão para esta pasta — clique para voltar à raiz"
           >
-            em: {folderById.get(activeFolderId)?.name ?? "…"} ✕
+            em {folderById.get(activeFolderId)?.name ?? "…"}
           </button>
         )}
       </div>
@@ -352,7 +351,7 @@ function Chevron({ open }: { open: boolean }) {
 
 function IconBtn({ children, title, onClick }: { children: React.ReactNode; title: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} title={title} aria-label={title} className="rounded-md px-2 py-1 text-sm hover:bg-hover hover:text-fg">
+    <button onClick={onClick} title={title} aria-label={title} className="rounded-lg px-2 py-1 text-sm hover:bg-hover hover:text-fg">
       {children}
     </button>
   );
@@ -362,7 +361,7 @@ function MenuItem({ children, onClick, danger }: { children: React.ReactNode; on
   return (
     <button
       onClick={onClick}
-      className={`block w-full px-3 py-1.5 text-left hover:bg-hover ${danger ? "text-red-500" : ""}`}
+      className={`block w-full px-3 py-1.5 text-left hover:bg-hover ${danger ? "text-danger" : ""}`}
     >
       {children}
     </button>

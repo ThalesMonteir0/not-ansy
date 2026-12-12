@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Icon from "@/components/Icon";
 import { createClient } from "@/lib/supabase/client";
 
 type Kind = "book" | "movie" | "other";
@@ -151,7 +152,7 @@ export default function Library() {
         </button>
       </form>
 
-      {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
+      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
 
       {draft && (
         <ItemForm
@@ -191,7 +192,7 @@ export default function Library() {
 
       {allTags.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-xs uppercase tracking-wide text-muted">Listas</span>
+          <span className="text-xs text-muted">Listas</span>
           {allTags.map(([t, n]) => (
             <button
               key={t}
@@ -227,7 +228,7 @@ export default function Library() {
                       src={item.image_url}
                       alt=""
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition group-hover:scale-105"
+                      className="h-full w-full object-cover"
                     />
                   ) : (
                     <div className="flex h-full items-center justify-center p-3 text-center text-sm text-muted">
@@ -238,8 +239,8 @@ export default function Library() {
                     {KIND_LABEL[item.kind]}
                   </span>
                   {item.status === "concluido" && (
-                    <span className="absolute right-2 top-2 rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] text-white">
-                      ✓
+                    <span className="absolute right-2 top-2 rounded bg-accent px-1.5 py-0.5 text-[11px] text-on-accent">
+                      <Icon name="check" size={12} />
                     </span>
                   )}
                 </div>
@@ -374,7 +375,7 @@ function ItemForm({
           </button>
           <button onClick={onCancel} className="btn-ghost">Cancelar</button>
           {onDelete && (
-            <button onClick={onDelete} className="btn-ghost ml-auto text-red-500">Remover</button>
+            <button onClick={onDelete} className="btn-ghost ml-auto text-danger">Remover</button>
           )}
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 type LinkRow = {
@@ -22,6 +22,17 @@ export default function DashboardQuickLinks() {
   const [loading, setLoading] = useState(true);
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  function openModal() {
+    setLabel("");
+    setUrl("");
+    dialogRef.current?.showModal();
+  }
+
+  function closeModal() {
+    dialogRef.current?.close();
+  }
 
   useEffect(() => {
     (async () => {
@@ -47,6 +58,7 @@ export default function DashboardQuickLinks() {
       setLinks((prev) => [...prev, data]);
       setLabel("");
       setUrl("");
+      closeModal();
     }
   }
 
@@ -56,14 +68,24 @@ export default function DashboardQuickLinks() {
   }
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <h2 className="mb-3 text-sm font-medium text-muted">Links de interesse</h2>
+    <div className="rounded-xl border border-line bg-surface p-5">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-medium text-muted">Links de interesse</h2>
+        <button
+          type="button"
+          onClick={openModal}
+          className="btn-ghost text-sm text-accent"
+          aria-label="Adicionar link"
+        >
+          + Adicionar
+        </button>
+      </div>
       {loading ? (
         <p className="text-sm text-muted">Carregando…</p>
       ) : (
-        <ul className="mb-3 flex flex-col gap-1">
+        <ul className="flex flex-col gap-1">
           {links.map((l) => (
-            <li key={l.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-hover">
+            <li key={l.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-hover">
               <a href={l.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm text-accent">
                 {l.label}
               </a>
@@ -79,23 +101,36 @@ export default function DashboardQuickLinks() {
           {links.length === 0 && <li className="text-sm text-muted">Nenhum link ainda.</li>}
         </ul>
       )}
-      <form onSubmit={addLink} className="flex flex-col gap-2 sm:flex-row">
-        <input
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="Nome"
-          className="input flex-1 text-sm"
-        />
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="URL"
-          className="input flex-1 text-sm"
-        />
-        <button type="submit" className="btn-primary text-sm">
-          Adicionar
-        </button>
-      </form>
+      <dialog
+        ref={dialogRef}
+        onClick={(e) => e.target === e.currentTarget && closeModal()}
+        className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-xl border border-line bg-surface p-5 text-fg backdrop:bg-black/50"
+      >
+        <form onSubmit={addLink} className="flex flex-col gap-3">
+          <h3 className="text-sm font-medium">Novo link</h3>
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Nome"
+            className="input text-sm"
+            autoFocus
+          />
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="URL"
+            className="input text-sm"
+          />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={closeModal} className="btn-ghost text-sm">
+              Cancelar
+            </button>
+            <button type="submit" className="btn-primary text-sm">
+              Adicionar
+            </button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
 }

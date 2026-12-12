@@ -7,6 +7,9 @@ import DashboardWeather from "@/components/DashboardWeather";
 import DashboardSleepChart, { type SleepDay } from "@/components/DashboardSleepChart";
 import DashboardQuickLinks from "@/components/DashboardQuickLinks";
 import DashboardGoogle from "@/components/DashboardGoogle";
+import DashboardBanner, { type BannerSummary } from "@/components/DashboardBanner";
+import DashboardCalendar from "@/components/DashboardCalendar";
+import DashboardTrending from "@/components/DashboardTrending";
 
 const STATUS_LABEL: Record<string, string> = {
   quero: "na fila",
@@ -46,7 +49,7 @@ function TabCard({
   return (
     <Link
       href={href}
-      className="flex flex-col gap-1 rounded-xl border border-line bg-surface p-4 transition hover:border-accent"
+      className="flex flex-col gap-1 rounded-xl border border-line bg-surface p-5 transition-colors hover:border-accent"
     >
       <h2 className="text-sm font-medium text-muted">{title}</h2>
       {children}
@@ -85,7 +88,7 @@ export default function Dashboard() {
         supabase.from("entries").select("title, entry_date").order("entry_date", { ascending: false }).limit(1),
         supabase.from("library_items").select("status"),
         supabase.from("weekly_boards").select("id, title").eq("week_start", weekStartISO).maybeSingle(),
-        supabase.from("habit_tracker_habits").select("id").eq("archived", false),
+        supabase.from("habit_tracker_habits").select("*").eq("archived", false),
         supabase.from("habit_tracker_checks").select("habit_id").eq("date", todayISO).eq("checked", true),
         supabase.from("habit_tracker_days").select("sleep_hours").eq("date", todayISO).maybeSingle(),
         supabase
@@ -125,7 +128,10 @@ export default function Dashboard() {
       });
 
       setHabitos({
-        total: habits?.length ?? 0,
+        // hábitos de dias úteis não valem no fim de semana
+        total: (habits ?? []).filter(
+          (h: { schedule?: string | null }) => h.schedule !== "weekdays" || (today.getDay() !== 0 && today.getDay() !== 6),
+        ).length,
         doneToday: todayChecks?.length ?? 0,
         sleepToday: todayDay?.sleep_hours ?? null,
       });
@@ -145,9 +151,16 @@ export default function Dashboard() {
     })();
   }, [supabase]);
 
+  const bannerSummary: BannerSummary = {
+    pendingTasks: semana ? (semana.counts.todo ?? 0) + (semana.counts.doing ?? 0) : null,
+    habitsDone: habitos?.doneToday ?? null,
+    habitsTotal: habitos?.total ?? null,
+    diaryTotal: diario?.total ?? null,
+  };
+
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6">
-      <h1 className="mb-6 text-xl font-semibold">Dashboard</h1>
+    <main className="mx-auto max-w-6xl px-6 py-8">
+      <DashboardBanner summary={bannerSummary} />
 
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <DashboardWeather />
@@ -156,8 +169,17 @@ export default function Dashboard() {
         </Suspense>
       </div>
 
-      <div className="mb-4 grid gap-4 lg:grid-cols-2">
-        <DashboardSleepChart days={sleepDays} />
+      <div className="mb-4 grid gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-2 [&>div]:h-full">
+          <DashboardSleepChart days={sleepDays} />
+        </div>
+        <DashboardCalendar />
+      </div>
+
+      <div className="mb-4 grid gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-2">
+          <DashboardTrending />
+        </div>
         <DashboardQuickLinks />
       </div>
 
@@ -165,7 +187,7 @@ export default function Dashboard() {
         <TabCard title="Diário" href="/diario">
           {diario ? (
             <>
-              <p className="text-2xl font-semibold">{diario.total}</p>
+              <p className="num text-2xl font-medium">{diario.total}</p>
               <p className="text-sm text-muted">
                 {diario.latestTitle
                   ? `Última: ${diario.latestTitle || "(sem título)"}${
@@ -213,7 +235,7 @@ export default function Dashboard() {
         <TabCard title="Hábitos" href="/habitos">
           {habitos ? (
             <>
-              <p className="text-2xl font-semibold">
+              <p className="num text-2xl font-medium">
                 {habitos.doneToday}/{habitos.total}
               </p>
               <p className="text-sm text-muted">

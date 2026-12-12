@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Icon from "@/components/Icon";
 import dynamic from "next/dynamic";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
@@ -67,7 +68,7 @@ export default function Diary() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Entry | null>(null);
-  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const [mode, setMode] = useState<"edit" | "preview">("preview");
   const [save, setSave] = useState<SaveState>("saved");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -107,6 +108,7 @@ export default function Diary() {
       // ignora respostas de cliques antigos
       if (seq !== selectSeq.current || !data) return;
       setDraft(data as Entry);
+      setMode("preview"); // notas existentes abrem para leitura; "Editar" muda para o editor
     },
     [supabase],
   );
@@ -353,15 +355,15 @@ export default function Diary() {
   const toolbar = draft && (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <button onClick={() => setSidebarOpen(true)} className="btn-ghost md:hidden">
-        ☰ Arquivos
+        <Icon name="menu" />Arquivos
       </button>
       <input
         type="date"
         value={draft.entry_date}
         onChange={(e) => updateDraft({ entry_date: e.target.value })}
-        className="rounded-md border border-line bg-transparent px-2 py-1 text-muted"
+        className="rounded-lg border border-line bg-transparent px-2 py-1 text-muted"
       />
-      <span className={`text-xs ${save === "error" ? "text-red-500" : "text-muted"}`}>{saveLabel}</span>
+      <span className={`text-xs ${save === "error" ? "text-danger" : "text-muted"}`}>{saveLabel}</span>
       <div className="ml-auto flex gap-1">
         {!isDrawing && (
           <button
@@ -369,10 +371,10 @@ export default function Diary() {
             className="btn-ghost"
             title="Ctrl/⌘ + E"
           >
-            {mode === "edit" ? "👁 Visualizar" : "✎ Editar"}
+            {mode === "edit" ? <><Icon name="eye" />Visualizar</> : <><Icon name="pencil" />Editar</>}
           </button>
         )}
-        <button onClick={deleteEntry} className="btn-ghost text-red-500">
+        <button onClick={deleteEntry} className="btn-ghost text-danger">
           Apagar
         </button>
       </div>
@@ -380,10 +382,10 @@ export default function Diary() {
   );
 
   return (
-    <div className="flex min-h-[calc(100vh-57px)]">
+    <div className="flex min-h-[calc(100vh-var(--topbar))]">
       {/* Sidebar */}
       <aside
-        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 top-[57px] z-20 w-full flex-col border-r border-line bg-surface md:sticky md:top-[57px] md:flex md:h-[calc(100vh-57px)] md:w-72 md:shrink-0`}
+        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 top-[var(--topbar)] z-20 w-full flex-col border-r border-line bg-surface md:sticky md:top-[var(--topbar)] md:flex md:h-[calc(100vh-var(--topbar))] md:w-72 md:shrink-0`}
       >
         <div className="flex gap-2 p-3">
           <input
@@ -393,7 +395,7 @@ export default function Diary() {
             className="input flex-1"
           />
           <button onClick={() => setSidebarOpen(false)} className="btn-ghost md:hidden" aria-label="Fechar">
-            ✕
+            <Icon name="x" />
           </button>
         </div>
         {loading ? (
@@ -429,14 +431,14 @@ export default function Diary() {
 
       {/* Editor */}
       {draft && isDrawing ? (
-        <section className="flex h-[calc(100vh-57px)] min-w-0 flex-1 flex-col">
+        <section className="flex h-[calc(100vh-var(--topbar))] min-w-0 flex-1 flex-col">
           <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
             {toolbar}
             <input
               value={draft.title}
               onChange={(e) => updateDraft({ title: e.target.value })}
               placeholder="Nome do desenho"
-              className="w-full bg-transparent text-xl font-bold outline-none placeholder:text-muted"
+              className="w-full bg-transparent text-xl font-medium outline-none placeholder:text-muted"
             />
           </div>
           <div className="min-h-0 flex-1">
@@ -454,7 +456,7 @@ export default function Diary() {
             <div className="mb-4">
               {toolbar ?? (
                 <button onClick={() => setSidebarOpen(true)} className="btn-ghost md:hidden">
-                  ☰ Arquivos
+                  <Icon name="menu" />Arquivos
                 </button>
               )}
             </div>
@@ -464,8 +466,9 @@ export default function Diary() {
                 <input
                   value={draft.title}
                   onChange={(e) => updateDraft({ title: e.target.value })}
+                  readOnly={mode === "preview"}
                   placeholder="Título"
-                  className="mb-2 w-full bg-transparent text-3xl font-bold outline-none placeholder:text-muted"
+                  className="mb-2 w-full bg-transparent text-3xl font-medium outline-none placeholder:text-muted"
                 />
                 {mode === "edit" ? (
                   <MarkdownEditor
@@ -494,7 +497,7 @@ export default function Diary() {
                     </button>
                     <button
                       onClick={() => createEntry("drawing", activeFolderId)}
-                      className="rounded-md border border-line px-4 py-2 hover:bg-hover"
+                      className="rounded-lg border border-line px-4 py-2 hover:bg-hover"
                     >
                       Novo desenho
                     </button>
